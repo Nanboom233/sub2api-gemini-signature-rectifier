@@ -1,5 +1,5 @@
 diff --git a/backend/internal/handler/admin/setting_handler_runtime.go b/backend/internal/handler/admin/setting_handler_runtime.go
-index 3cc4ef4..b1a5dff 100644
+index cfcbea3..b3569b5 100644
 --- a/backend/internal/handler/admin/setting_handler_runtime.go
 +++ b/backend/internal/handler/admin/setting_handler_runtime.go
 @@ -295,21 +295,23 @@ func (h *SettingHandler) GetRectifierSettings(c *gin.Context) {
@@ -95,10 +95,13 @@ index fb119c1..f98cd22 100644
  
  // BetaPolicyRule Beta 策略规则 DTO
 diff --git a/backend/internal/service/gemini_messages_compat_service.go b/backend/internal/service/gemini_messages_compat_service.go
-index 74b537b..fac0c2f 100644
+index cc82d0d..463298b 100644
 --- a/backend/internal/service/gemini_messages_compat_service.go
 +++ b/backend/internal/service/gemini_messages_compat_service.go
-@@ -1123,6 +1123,15 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+@@ -1129,9 +1129,18 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+ 		return nil, s.writeGoogleError(c, http.StatusNotFound, "Unsupported action: "+action)
+ 	}
+ 
 -	// Some Gemini upstreams validate tool call parts strictly; ensure any `functionCall` part includes a
 -	// `thoughtSignature` to avoid frequent INVALID_ARGUMENT 400s.
 -	body = ensureGeminiFunctionCallThoughtSignatures(body)
@@ -117,7 +120,7 @@ index 74b537b..fac0c2f 100644
  
  	mappedModel := originalModel
  	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
-@@ -1274,6 +1283,35 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+@@ -1283,6 +1292,35 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
  	}
  
  	var resp *http.Response
@@ -153,7 +156,7 @@ index 74b537b..fac0c2f 100644
  	// checkedPolicy 是循环内对当前 resp 的错误策略检查结果，未检查时为 nil。
  	var checkedPolicy *ErrorPolicyResult
  	maxAttempts := s.geminiMaxAttemptsPerAccount()
-@@ -1281,6 +1319,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+@@ -1290,6 +1328,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
  		checkedPolicy = nil
  		upstreamReq, idHeader, err := buildReq(ctx)
  		if err != nil {
@@ -161,7 +164,7 @@ index 74b537b..fac0c2f 100644
  			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
  				return nil, err
  			}
-@@ -1297,6 +1336,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+@@ -1306,6 +1345,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
  
  		resp, err = s.httpUpstream.Do(upstreamReq, proxyURL, account.ID, account.Concurrency)
  		if err != nil {
@@ -169,7 +172,7 @@ index 74b537b..fac0c2f 100644
  			transportErr := s.handleUpstreamTransportError(ctx, c, account, err)
  			// countTokens 不因上游链路故障而失败：本地估算兜底，不换号。
  			var failoverErr *UpstreamFailoverError
-@@ -1316,6 +1356,20 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+@@ -1325,6 +1365,20 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
  			return nil, transportErr
  		}
  
@@ -190,7 +193,7 @@ index 74b537b..fac0c2f 100644
  		// 引用缓存不存在、上游网关持有缓存的账号不可用先于错误策略识别：错误策略会写临时不可调度，
  		// 重试与换号也无法恢复。
  		if passthrough, rebuilt := s.cachedContentPassthroughInLoop(ctx, account, resp); passthrough {
-@@ -1333,6 +1387,23 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+@@ -1342,6 +1396,23 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
  			break
  		}
  
@@ -215,10 +218,11 @@ index 74b537b..fac0c2f 100644
  			respBody := s.readUpstreamErrorBody(resp)
  			_ = resp.Body.Close()
 diff --git a/backend/internal/service/gemini_native_signature_cleaner.go b/backend/internal/service/gemini_native_signature_cleaner.go
-index d43fb44..6aa01a7 100644
+index d43fb44..3d251a6 100644
 --- a/backend/internal/service/gemini_native_signature_cleaner.go
 +++ b/backend/internal/service/gemini_native_signature_cleaner.go
-@@ -2,10 +2,229 @@ package service
+@@ -1,11 +1,230 @@
+ package service
  
  import (
 +	"encoding/base64"
@@ -491,10 +495,10 @@ index 7d94a53..2375ee8 100644
  
  // DefaultRectifierSettings 返回默认的整流器配置（全部启用）
 diff --git a/frontend/src/api/admin/settings.ts b/frontend/src/api/admin/settings.ts
-index 184cc91..a951996 100644
+index 08d52f7..17b4a0d 100644
 --- a/frontend/src/api/admin/settings.ts
 +++ b/frontend/src/api/admin/settings.ts
-@@ -1451,6 +1451,7 @@ export async function updateStreamTimeoutSettings(
+@@ -1474,6 +1474,7 @@ export async function updateStreamTimeoutSettings(
   */
  export interface RectifierSettings {
    enabled: boolean;
@@ -503,7 +507,7 @@ index 184cc91..a951996 100644
    thinking_budget_enabled: boolean;
    apikey_signature_enabled: boolean;
 diff --git a/frontend/src/i18n/locales/en/admin/settings.ts b/frontend/src/i18n/locales/en/admin/settings.ts
-index 868097a..56d87b3 100644
+index b3d3de3..c5165fb 100644
 --- a/frontend/src/i18n/locales/en/admin/settings.ts
 +++ b/frontend/src/i18n/locales/en/admin/settings.ts
 @@ -1143,6 +1143,8 @@ export default {
@@ -516,7 +520,7 @@ index 868097a..56d87b3 100644
          thinkingBudgetHint: 'Automatically set budget to 32000 and retry when upstream returns budget_tokens constraint error (≥1024)',
          apikeySignature: 'API Key Signature Rectifier',
 diff --git a/frontend/src/i18n/locales/zh/admin/settings.ts b/frontend/src/i18n/locales/zh/admin/settings.ts
-index 31c2dba..ff84aed 100644
+index 085c74e..96c2241 100644
 --- a/frontend/src/i18n/locales/zh/admin/settings.ts
 +++ b/frontend/src/i18n/locales/zh/admin/settings.ts
 @@ -1137,6 +1137,8 @@ export default {
@@ -529,7 +533,7 @@ index 31c2dba..ff84aed 100644
          thinkingBudgetHint: '当上游返回 budget_tokens 约束错误（≥1024）时，自动将 budget 设为 32000 并重试',
          apikeySignature: 'API Key 签名整流',
 diff --git a/frontend/src/views/admin/SettingsView.vue b/frontend/src/views/admin/SettingsView.vue
-index 6e63f04..9b18a4e 100644
+index 0db478c..896357e 100644
 --- a/frontend/src/views/admin/SettingsView.vue
 +++ b/frontend/src/views/admin/SettingsView.vue
 @@ -614,6 +614,29 @@
@@ -562,7 +566,7 @@ index 6e63f04..9b18a4e 100644
                    <!-- Thinking Budget Rectifier -->
                    <div class="flex items-center justify-between">
                      <div>
-@@ -9218,6 +9241,7 @@ const rectifierLoading = ref(true);
+@@ -9219,6 +9242,7 @@ const rectifierLoading = ref(true);
  const rectifierSaving = ref(false);
  const rectifierForm = reactive({
    enabled: true,
@@ -570,7 +574,7 @@ index 6e63f04..9b18a4e 100644
    thinking_signature_enabled: true,
    thinking_budget_enabled: true,
    apikey_signature_enabled: false,
-@@ -12305,6 +12329,7 @@ async function saveRectifierSettings() {
+@@ -12306,6 +12330,7 @@ async function saveRectifierSettings() {
    try {
      const updated = await adminAPI.settings.updateRectifierSettings({
        enabled: rectifierForm.enabled,
