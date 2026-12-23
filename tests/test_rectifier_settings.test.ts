@@ -70,9 +70,10 @@ describe('native Gemini rectifier settings', () => {
         saved = { ...payload }
         return { ...saved }
       })
+      const i18n = createI18n({ legacy: false, locale, messages: { en, zh } })
       const mountView = () => shallowMount(SettingsView, {
         global: {
-          plugins: [createI18n({ legacy: false, locale, messages: { en, zh } })],
+          plugins: [i18n],
           stubs: { AppLayout: { template: '<div><slot /></div>' }, Toggle: false, RouterLink: true },
         },
       })
@@ -81,12 +82,13 @@ describe('native Gemini rectifier settings', () => {
         try {
           await flushPromises()
           await wrapper.get('#settings-tab-gateway').trigger('click')
-          const label = locale === 'en'
-            ? 'Gemini Native Signature Rectifier'
-            : 'Gemini 原生签名整流'
-          const hint = locale === 'en'
-            ? 'Normalize incompatible thought signatures before native Gemini requests. Retry a rejected request once when error policies allow it.'
-            : '发送原生 Gemini 请求前规范化不兼容的思考签名。错误策略允许时，对被拒绝的请求重试一次。'
+          const labelKey = 'admin.settings.rectifier.geminiNativeSignature'
+          const hintKey = 'admin.settings.rectifier.geminiNativeSignatureHint'
+          for (const key of [labelKey, hintKey]) {
+            for (const language of ['en', 'zh']) expect(i18n.global.te(key, language)).toBe(true)
+          }
+          const label = i18n.global.t(labelKey)
+          const hint = i18n.global.t(hintKey)
           expect(wrapper.get('label[for="gemini-native-signature"]').text()).toBe(label)
           expect(wrapper.get('#gemini-native-signature-hint').text()).toBe(hint)
           expect(wrapper.get('#gemini-native-signature').attributes()).toMatchObject({
