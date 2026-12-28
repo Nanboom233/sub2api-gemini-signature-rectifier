@@ -334,6 +334,26 @@ func TestNativeRectifierPreflight(t *testing.T) {
 	}
 }
 
+func TestNativeRectifierClaudeAliasPreservesSignatureOnRejection(t *testing.T) {
+	const alias = "gemini-2.5-flash"
+	const target = "claude-sonnet-4-6"
+	account := geminiDefaultPolicyAPIKeyAccount()
+	account.Credentials["base_url"] = "https://relay.example.test"
+	account.Credentials["model_mapping"] = map[string]any{alias: target}
+	bare := base64.StdEncoding.EncodeToString(append([]byte{0x01, 0x8f, 0x3d, 0x6b, 0x5f}, make([]byte, 16)...))
+	request := `{"contents":[{"role":"model","parts":[{"functionCall":{"name":"f"},"thoughtSignature":"` + bare + `"}]}]}`
+	svc, upstream := newNativeRectifierService(nativeRectifierResponse{status: http.StatusBadRequest, body: nativeRectifierRejected})
+	c, rec := nativeRectifierContext()
+
+	_, err := svc.ForwardNative(context.Background(), c, account, alias, "generateContent", false, []byte(request))
+	require.Error(t, err)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Len(t, upstream.requests, 1)
+	require.Equal(t, "/v1beta/models/"+target+":generateContent", upstream.requests[0].URL.Path)
+	require.JSONEq(t, request, string(upstream.bodies[0]))
+	require.Equal(t, []string{"http_error"}, nativeRectifierKinds(c))
+}
+
 func TestNativeRectifierAllBuilders(t *testing.T) {
 	for _, kind := range []string{"relay", "oauth", "codeassist", "vertex"} {
 		t.Run(kind, func(t *testing.T) {

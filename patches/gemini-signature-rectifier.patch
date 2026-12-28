@@ -73,10 +73,10 @@ index cfcbea3..b3569b5 100644
  }
  
 diff --git a/backend/internal/handler/dto/settings.go b/backend/internal/handler/dto/settings.go
-index fb119c1..f98cd22 100644
+index 3ebdc6e..1fe6617 100644
 --- a/backend/internal/handler/dto/settings.go
 +++ b/backend/internal/handler/dto/settings.go
-@@ -495,11 +495,12 @@ type StreamTimeoutSettings struct {
+@@ -496,11 +496,12 @@ type StreamTimeoutSettings struct {
  
  // RectifierSettings 请求整流器配置 DTO
  type RectifierSettings struct {
@@ -95,16 +95,17 @@ index fb119c1..f98cd22 100644
  
  // BetaPolicyRule Beta 策略规则 DTO
 diff --git a/backend/internal/service/gemini_messages_compat_service.go b/backend/internal/service/gemini_messages_compat_service.go
-index cc82d0d..463298b 100644
+index 8181b26..b62cdbd 100644
 --- a/backend/internal/service/gemini_messages_compat_service.go
 +++ b/backend/internal/service/gemini_messages_compat_service.go
-@@ -1129,9 +1129,18 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
- 		return nil, s.writeGoogleError(c, http.StatusNotFound, "Unsupported action: "+action)
+@@ -1138,10 +1138,17 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+ 		return nil, s.writeGoogleError(c, http.StatusBadRequest, ImageGenerationPermissionMessage())
  	}
  
 -	// Some Gemini upstreams validate tool call parts strictly; ensure any `functionCall` part includes a
--	// `thoughtSignature` to avoid frequent INVALID_ARGUMENT 400s.
--	body = ensureGeminiFunctionCallThoughtSignatures(body)
+-	// `thoughtSignature` to avoid frequent INVALID_ARGUMENT 400s. Skip Claude models, which reject
+-	// Gemini's dummy thoughtSignature.
+-	if !isClaudeModelName(mappedModel) {
 +	rectifierEnabled := false
 +	if s.rateLimitService != nil && s.rateLimitService.settingService != nil {
 +		rectifierEnabled = s.rateLimitService.settingService.IsGeminiNativeSignatureRectifierEnabled(ctx)
@@ -112,15 +113,14 @@ index cc82d0d..463298b 100644
 +			return nil, err
 +		}
 +	}
-+	if rectifierEnabled {
++	rectifyTarget := rectifierEnabled && !isClaudeModelName(mappedModel)
++	if rectifyTarget {
 +		body, _ = sanitizeGeminiNativeThoughtSignatures(body, isGeminiNativeVertexTarget(account, action), false)
-+	} else {
-+		body = ensureGeminiFunctionCallThoughtSignatures(body)
-+	}
++	} else if !rectifierEnabled && !isClaudeModelName(mappedModel) {
+ 		body = ensureGeminiFunctionCallThoughtSignatures(body)
+ 	}
  
- 	mappedModel := originalModel
- 	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
-@@ -1283,6 +1292,35 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+@@ -1287,6 +1294,35 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
  	}
  
  	var resp *http.Response
@@ -156,7 +156,7 @@ index cc82d0d..463298b 100644
  	// checkedPolicy 是循环内对当前 resp 的错误策略检查结果，未检查时为 nil。
  	var checkedPolicy *ErrorPolicyResult
  	maxAttempts := s.geminiMaxAttemptsPerAccount()
-@@ -1290,6 +1328,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+@@ -1294,6 +1330,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
  		checkedPolicy = nil
  		upstreamReq, idHeader, err := buildReq(ctx)
  		if err != nil {
@@ -164,7 +164,7 @@ index cc82d0d..463298b 100644
  			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
  				return nil, err
  			}
-@@ -1306,6 +1345,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+@@ -1310,6 +1347,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
  
  		resp, err = s.httpUpstream.Do(upstreamReq, proxyURL, account.ID, account.Concurrency)
  		if err != nil {
@@ -172,7 +172,7 @@ index cc82d0d..463298b 100644
  			transportErr := s.handleUpstreamTransportError(ctx, c, account, err)
  			// countTokens 不因上游链路故障而失败：本地估算兜底，不换号。
  			var failoverErr *UpstreamFailoverError
-@@ -1325,6 +1365,20 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+@@ -1329,6 +1367,20 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
  			return nil, transportErr
  		}
  
@@ -193,11 +193,11 @@ index cc82d0d..463298b 100644
  		// 引用缓存不存在、上游网关持有缓存的账号不可用先于错误策略识别：错误策略会写临时不可调度，
  		// 重试与换号也无法恢复。
  		if passthrough, rebuilt := s.cachedContentPassthroughInLoop(ctx, account, resp); passthrough {
-@@ -1342,6 +1396,23 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
+@@ -1346,6 +1398,23 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
  			break
  		}
  
-+		if resp.StatusCode == http.StatusBadRequest && !signatureRecoveryUsed && rectifierEnabled {
++		if resp.StatusCode == http.StatusBadRequest && !signatureRecoveryUsed && rectifyTarget {
 +			respBody := s.readUpstreamErrorBody(resp)
 +			_ = resp.Body.Close()
 +			if isGeminiNativeSignatureRelatedError(respBody) {
@@ -218,23 +218,28 @@ index cc82d0d..463298b 100644
  			respBody := s.readUpstreamErrorBody(resp)
  			_ = resp.Body.Close()
 diff --git a/backend/internal/service/gemini_native_signature_cleaner.go b/backend/internal/service/gemini_native_signature_cleaner.go
-index d43fb44..3d251a6 100644
+index 7c5aca2..c9401e4 100644
 --- a/backend/internal/service/gemini_native_signature_cleaner.go
 +++ b/backend/internal/service/gemini_native_signature_cleaner.go
-@@ -1,11 +1,230 @@
+@@ -1,10 +1,15 @@
  package service
  
  import (
 +	"encoding/base64"
  	"encoding/json"
 +	"net/url"
-+	"strings"
+ 	"strings"
 +	"unicode"
  
  	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 +	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 +	"google.golang.org/protobuf/encoding/protowire"
  )
+ 
+ // GeminiNativeAllowsDummyThoughtSignature 判断当前账号最终映射的模型是否允许使用
+@@ -38,6 +43,219 @@ func resolveGeminiNativeTargetModel(account *Account, requestedModel string, bod
+ 	return requestedModel
+ }
  
 +// isGeminiNativeSignatureRelatedError matches only the extracted upstream error message.
 +func isGeminiNativeSignatureRelatedError(body []byte) bool {
@@ -473,10 +478,10 @@ index 6169cdd..ab171f6 100644
  func (s *SettingService) IsBudgetRectifierEnabled(ctx context.Context) bool {
  	settings, err := s.GetRectifierSettings(ctx)
 diff --git a/backend/internal/service/settings_view.go b/backend/internal/service/settings_view.go
-index 7d94a53..2375ee8 100644
+index 3947176..c251d43 100644
 --- a/backend/internal/service/settings_view.go
 +++ b/backend/internal/service/settings_view.go
-@@ -523,11 +523,12 @@ func DefaultStreamTimeoutSettings() *StreamTimeoutSettings {
+@@ -524,11 +524,12 @@ func DefaultStreamTimeoutSettings() *StreamTimeoutSettings {
  
  // RectifierSettings 请求整流器配置
  type RectifierSettings struct {
@@ -495,10 +500,10 @@ index 7d94a53..2375ee8 100644
  
  // DefaultRectifierSettings 返回默认的整流器配置（全部启用）
 diff --git a/frontend/src/api/admin/settings.ts b/frontend/src/api/admin/settings.ts
-index 08d52f7..17b4a0d 100644
+index 67e038f..529f131 100644
 --- a/frontend/src/api/admin/settings.ts
 +++ b/frontend/src/api/admin/settings.ts
-@@ -1474,6 +1474,7 @@ export async function updateStreamTimeoutSettings(
+@@ -1476,6 +1476,7 @@ export async function updateStreamTimeoutSettings(
   */
  export interface RectifierSettings {
    enabled: boolean;
@@ -507,10 +512,10 @@ index 08d52f7..17b4a0d 100644
    thinking_budget_enabled: boolean;
    apikey_signature_enabled: boolean;
 diff --git a/frontend/src/i18n/locales/en/admin/settings.ts b/frontend/src/i18n/locales/en/admin/settings.ts
-index b3d3de3..c5165fb 100644
+index d83fca7..505aa42 100644
 --- a/frontend/src/i18n/locales/en/admin/settings.ts
 +++ b/frontend/src/i18n/locales/en/admin/settings.ts
-@@ -1143,6 +1143,8 @@ export default {
+@@ -1147,6 +1147,8 @@ export default {
          enabledHint: 'Master switch - disabling turns off all rectification features',
          thinkingSignature: 'Thinking Signature Rectifier',
          thinkingSignatureHint: 'Automatically strip signatures and retry when upstream returns thinking block signature validation errors',
@@ -520,10 +525,10 @@ index b3d3de3..c5165fb 100644
          thinkingBudgetHint: 'Automatically set budget to 32000 and retry when upstream returns budget_tokens constraint error (≥1024)',
          apikeySignature: 'API Key Signature Rectifier',
 diff --git a/frontend/src/i18n/locales/zh/admin/settings.ts b/frontend/src/i18n/locales/zh/admin/settings.ts
-index 085c74e..96c2241 100644
+index 2d5a37a..b695a10 100644
 --- a/frontend/src/i18n/locales/zh/admin/settings.ts
 +++ b/frontend/src/i18n/locales/zh/admin/settings.ts
-@@ -1137,6 +1137,8 @@ export default {
+@@ -1141,6 +1141,8 @@ export default {
          enabledHint: '总开关，关闭后所有整流功能均不生效',
          thinkingSignature: 'Thinking 签名整流',
          thinkingSignatureHint: '当上游返回 thinking block 签名校验错误时，自动去除签名并重试',
@@ -533,7 +538,7 @@ index 085c74e..96c2241 100644
          thinkingBudgetHint: '当上游返回 budget_tokens 约束错误（≥1024）时，自动将 budget 设为 32000 并重试',
          apikeySignature: 'API Key 签名整流',
 diff --git a/frontend/src/views/admin/SettingsView.vue b/frontend/src/views/admin/SettingsView.vue
-index 0db478c..896357e 100644
+index 79fe75d..e43254c 100644
 --- a/frontend/src/views/admin/SettingsView.vue
 +++ b/frontend/src/views/admin/SettingsView.vue
 @@ -614,6 +614,29 @@
@@ -566,7 +571,7 @@ index 0db478c..896357e 100644
                    <!-- Thinking Budget Rectifier -->
                    <div class="flex items-center justify-between">
                      <div>
-@@ -9219,6 +9242,7 @@ const rectifierLoading = ref(true);
+@@ -9245,6 +9268,7 @@ const rectifierLoading = ref(true);
  const rectifierSaving = ref(false);
  const rectifierForm = reactive({
    enabled: true,
@@ -574,7 +579,7 @@ index 0db478c..896357e 100644
    thinking_signature_enabled: true,
    thinking_budget_enabled: true,
    apikey_signature_enabled: false,
-@@ -12306,6 +12330,7 @@ async function saveRectifierSettings() {
+@@ -12440,6 +12464,7 @@ async function saveRectifierSettings() {
    try {
      const updated = await adminAPI.settings.updateRectifierSettings({
        enabled: rectifierForm.enabled,
